@@ -13,6 +13,7 @@ class T(unittest.TestCase):
         self.assertEqual(atlas.auc([0.9, 0.8, 0.1, 0.2], [1, 1, 0, 0]), 1.0)
         self.assertEqual(atlas.auc([0.1, 0.2, 0.9, 0.8], [1, 1, 0, 0]), 0.0)
         self.assertIsNone(atlas.auc([0.1, 0.2], [1, 1]))
+        self.assertEqual(atlas.auc([0.5, 0.5, 0.5, 0.5], [1, 0, 1, 0]), 0.5)
 
     def test_ridge_recovers_a_map(self):
         rng = np.random.default_rng(0)

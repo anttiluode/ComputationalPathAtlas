@@ -1,16 +1,70 @@
 # ComputationalPathAtlas
 
-**Status: written by Claude (Opus 5.5) and tested only on a random tiny model (plumbing, and the page renders). It
-has not run on Qwen yet. There are no results here yet.**
-
 ```
 python3.13 -m pip install -r requirements.txt
-python3.13 atlas.py
+python3.13 atlas.py          about 12 minutes on an RTX 3060; open runs/<time>/atlas.html
 ```
 
-One command, Qwen3-1.7B (the pinned checkpoint the other repos use), float32 on a 12 GB card. It writes
-`runs/<time>/atlas.json` and **`atlas.html`**: one self-contained page, so open it in a browser. Set
-`HF_HOME=D:\hf_cache` first if C: is small.
+## First run (Dec 18 2026, `runs/20261218-095333`, 12.3 min): what it showed
+
+**1. Operations live in a window, blocks 17–19.** Mean / learned / oracle hit on held-out families:
+
+| op | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 26 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| capital | .69/.54/.65 | .96/.96/.96 | 1/1/1 | 1/1/1 | **.12/.08/1** | 0/0/1 | 0/0/1 | .35/.23/1 |
+| opposite | .59/.65/.47 | .82/.88/.76 | .88/.88/.94 | .76/.82/.94 | .76/.71/.88 | .71/.71/.88 | 0/0/.88 | 0/0/.88 |
+| kind | .40/.27/.87 | .87/.87/.80 | 1/1/.87 | **.13/.20/.53** | 0/0/.53 | 0/0/.53 | 0/0/.60 | 0/0/.47 |
+| young | .36/.27/.36 | .82/.73/.64 | .64/.73/.64 | .45/.55/.55 | **.09/0/.82** | .09/0/.82 | 0/0/.73 | 0/0/.73 |
+| past | 0/0/0 | .04/.04/.12 | **.96/1/.96** | .88/.85/.85 | .92/.92/.85 | .88/.81/.85 | .54/.54/.77 | .92/.88/.77 |
+| next | .03/.03/.03 | .13/.08/.10 | .15/.18/.18 | .21/.15/**.69** | .13/0/.69 | .03/0/.72 | 0/0/.69 | .03/.03/.72 |
+
+Nothing works before block 15. A reusable operation (mean, learned) exists from about 17 and stops at 19–20 for
+capital, kind and young, while the oracle (that word's own answer) can still be written at every later block. This
+is the same boundary as the J-space → motor turn found in the J-space work and the arithmetic answer transplant (donor
+answer wins from block 20). Past tense starts later (18) and lasts longer. next has no reusable operation at any block
+(mean ≤ 0.21), but its oracle works from 19 on held-out letters, planets and notes.
+
+**2. Transport across the boundary works for some operations, not all.** Source = the best block. Native / carried /
+raw / oracle:
+
+* **past, 18 → 21:** native .88, carried **.88**, raw **0**, oracle .85. Its coordinates move, and a map fitted on
+  ordinary text follows them.
+* **capital, 17 → 20:** native .12, carried **.58**, raw .12, oracle 1. Carried beats the block's own mean. At
+  17 → 21: carried .15.
+* **kind, 19 → 21:** native 0, carried .33.
+* **opposite, 17 → 20:** native .76, carried .35. Here transport is worse than the block's own mean.
+
+So block 20 is not one wall. For some operations the rule survives in moved coordinates. For others it ends.
+
+**3. Handing a result on.** next, right at step 1..6, with the same tasks and examples for every mode:
+
+| | fit sequences | held-out sequences |
+| --- | --- | --- |
+| text | .91 .81 .71 .65 .60 .50 | .58 .43 .35 .25 .16 .22 |
+| **snap** (top word's slot state) | .91 .85 .76 .71 .64 **.64** | .58 .43 .33 .23 .19 .17 |
+| **soft 4** | .91 .83 .68 .61 .62 .55 | .58 .47 .41 .30 .27 **.28** |
+| soft emb 1 | identical to text (it is the same forward pass: a check) | |
+| ridge | .91 .02 0 0 0 0 | .58 .03 0 0 0 0 |
+
+Snap is best on the familiar sequences, and soft 4 is best on the held-out ones and on opposite twice (.82 against
+text .72). Text is best on young of female and past of opposite (.70 / .85). With about 20 tasks per step, gaps under
+about .10 are within noise.
+
+**My explanation for ridge was wrong.** It repeats the previous answer only 0.05–0.22 of the time. It lands off the
+word manifold and the next step produces something unrelated (Gemini's reading).
+
+**4. Seeing failure coming.** AUC for "the next step will be right":
+
+| | p1 (confidence) | margin | entropy |
+| --- | --- | --- | --- |
+| text | .73 | .74 | .73 |
+| snap | .73 | .73 | .72 |
+| soft 4 | .79 | .79 | .78 |
+
+On held-out sequences confidence scores .62–.72. Margin and entropy add nothing over plain confidence. Drift scored
+.36–.48 (the scale is inverted, so more drift goes with failure), a weak signal of its own. That first run had three
+scoring flaws ChatGPT found: tied scores, steps past a task's end, and entropy over only the top 16 tokens. They are
+fixed now and change only this table.
 
 ## What it is
 

@@ -107,7 +107,17 @@ def auc(score, label):
     pos, neg = score[label], score[~label]
     if len(pos) == 0 or len(neg) == 0:
         return None
-    ranks = np.argsort(np.argsort(np.concatenate([pos, neg]))) + 1
+    allv = np.concatenate([pos, neg])
+    order = np.argsort(allv, kind="mergesort")
+    ranks = np.empty(len(allv))
+    sv = allv[order]
+    i = 0
+    while i < len(sv):                                   # tied scores share their average rank
+        j = i
+        while j + 1 < len(sv) and sv[j + 1] == sv[i]:
+            j += 1
+        ranks[order[i:j + 1]] = (i + j) / 2 + 1
+        i = j + 1
     return float((ranks[:len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
 
 
@@ -145,6 +155,7 @@ class Atlas:
         lm = self.lm
         n = len(rows)
         out = dict(top=np.zeros(n, np.int64), ids=np.zeros((n, keep), np.int64), lp=np.zeros((n, keep), np.float32),
+                   entropy=np.zeros(n, np.float32),
                    states={l: np.zeros((n, lm.d), np.float32) for l in read})
         by = {}
         for i, (x, _) in enumerate(rows):
@@ -186,6 +197,7 @@ class Atlas:
                     v, ix = lp.topk(keep, -1)
                     out["top"][part] = ix[:, 0].cpu().numpy()
                     out["ids"][part], out["lp"][part] = ix.cpu().numpy(), v.cpu().numpy()
+                    out["entropy"][part] = (-(lp.exp() * lp).sum(-1)).cpu().numpy()
                     for l in read:
                         out["states"][l][part] = got[l].cpu().numpy()
         finally:
@@ -415,7 +427,7 @@ class Atlas:
                 p = np.exp(lp - lp.max())
                 p /= p.sum()
                 rec = dict(top=int(r2["top"][i]), right=self.hit(r2["top"][i], [answer_fn(i, s)]),
-                           p1=float(math.exp(lp[0])), margin=float(lp[0] - lp[1]), entropy=float(-(p * np.log(p + 1e-12)).sum()),
+                           p1=float(math.exp(lp[0])), margin=float(lp[0] - lp[1]), entropy=float(r2["entropy"][i]),
                            repeat=bool(s > 1 and recs[i][-1]["top"] == r2["top"][i]),
                            drift=float(1 - cos(r2["states"][late][i], r["states"][late][i])) if r is not None else 0.0)
                 recs[i].append(rec)
@@ -434,8 +446,8 @@ class Atlas:
             res[split] = {"tasks": len(tasks)}
             for mode in a.modes:
                 recs = self.chain([s for _, s, _ in tasks], demos, [Dt.NEXT_CUE] * kmax, mode,
-                                  lambda i, s: Dt.step(tasks[i][0], tasks[i][1], s))
-                self.records[(split, mode)] = recs
+                                  lambda i, s: Dt.step(tasks[i][0], tasks[i][1], s) if s <= tasks[i][2] else None)
+                self.records[(split, mode)] = [rr[:tasks[i][2]] for i, rr in enumerate(recs)]
                 acc = {str(k): float(np.mean([recs[i][k - 1]["right"] for i in range(len(tasks)) if tasks[i][2] >= k]))
                        for k in range(1, kmax + 1)}
                 rep = {str(k): float(np.mean([recs[i][k - 1]["repeat"] for i in range(len(tasks)) if tasks[i][2] >= k]))
@@ -468,7 +480,9 @@ class Atlas:
         self.res["reentry"] = res
 
     def difficulty(self):
-        """Signals at step s against whether step s+1 is right (AUC; 0.5 = no information)."""
+        """Signals at step s against whether step s+1 is right (AUC; 0.5 = no information). Only steps inside each
+        task's own length; ties share ranks; entropy over the full vocabulary. Drift is scored as given: an AUC
+        below 0.5 means MORE drift goes with failure."""
         res = {}
         for (split, mode), recs in self.records.items():
             X = {k: [] for k in ("p1", "margin", "entropy", "drift")}
